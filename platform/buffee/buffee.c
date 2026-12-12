@@ -716,6 +716,8 @@ static void rawh(const char *t, uint32_t v) {
 #define POOL_MAX_MB 496u                                 // [0x80000000, 0x9F000000): everything below PJIT's 16 MB
 uint8_t pjit_pace_mb[4096] __attribute__((aligned(64))); // 1 = the megabyte runs unpaced (a zone with flag F), read by the pace governor
 static uint16_t smc_xlat[4096] __attribute__((aligned(64)));
+/* Region occupancy is independent of code-translation eligibility: an I (interpret-only) region still reserves its address range. */
+static uint8_t smc_region_used[4096];
 static uint16_t smc_inv[512]; // tracked megabyte -> guest megabyte
 static uint32_t smc_nmb, smc_nregion_mb, smc_rom_idx = ~0u, smc_low_idx = ~0u;
 static uint32_t *smc_lines, *smc_exact, *smc_open, *smc_blkpg, *smc_prot, (*smc_l2)[256], *smc_win;
@@ -838,6 +840,7 @@ static void smc_regions_init(void) {
     int mode24 = LE32_AT(bi) == 0x544F4F42u && (bi[9] & 4); // BOOT_24BIT
     for (uint32_t i = 0; i < 4096; i++) {
         smc_xlat[i] = 0;
+        smc_region_used[i] = 0;
         pjit_pace_mb[i] = 0;
     }
     smc_nregion_mb = 0;
@@ -854,10 +857,11 @@ static void smc_regions_init(void) {
         if (mode24 && base + mb > 16) continue; // (a region above the 16 MB space is out of reach with 24 address lines)
         int bad = 0;
         for (uint32_t i = 0; i < mb; i++)
-            if (smc_reserved(base + i) || smc_xlat[base + i]) bad = 1;
+            if (smc_reserved(base + i) || smc_region_used[base + i]) bad = 1;
         uint32_t nmb = ntrk + mb + 2;
         if (bad || smc_nregion_mb + (bus ? 0 : mb) > POOL_MAX_MB || nmb * 10336u + 1088u > BUFFEE_TRK_MAX) break;
         for (uint32_t i = 0; i < mb; i++) {
+            smc_region_used[base + i] = 1;
             if (!bus) pagetable[base + i] = ((POOL_BASE >> 20) + smc_nregion_mb + i) << 20 | SEC_GUEST;
             else if (BUFFEE_NOSWAP)
                 pagetable[base + i] &=
