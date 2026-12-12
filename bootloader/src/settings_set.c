@@ -64,7 +64,8 @@ static void SetRegions(const char *c) {
 
     while (*c == ' ' || *c == '\t') c++;
     if ((*c == '0' && (c[1] == 0 || c[1] == ' ' || c[1] == '\t')) ||
-        (strlen(c) == 4 && (c[0] | 0x20) == 'n' && (c[1] | 0x20) == 'o' && (c[2] | 0x20) == 'n' && (c[3] | 0x20) == 'e')) {
+        ((c[0] | 0x20) == 'n' && c[1] && (c[1] | 0x20) == 'o' && c[2] && (c[2] | 0x20) == 'n' && c[3] &&
+            (c[3] | 0x20) == 'e' && !c[4])) {
         memset(settings.mem_region, 0, sizeof settings.mem_region);
         return;
     }
