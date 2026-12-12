@@ -146,7 +146,8 @@ static uint32_t LoadXMODEM_raw(uint32_t start) {
             continue;
         } // end switch
 
-        if ((readblock(xbuff, block + 4) != -1) && ((xbuff[0] + xbuff[1]) == 0xFF) && ((xbuff[0] == packet) || (xbuff[0] == (packet - 1))) &&
+        if ((readblock(xbuff, block + 4) != -1) && ((xbuff[0] + xbuff[1]) == 0xFF) &&
+            ((xbuff[0] == packet) || (xbuff[0] == (uint8_t)(packet - 1u))) &&
             checkcrc(xbuff, block)) {
             if (xbuff[0] == packet) {
                 memcpy((void *)(start + len), &xbuff[2], block);
