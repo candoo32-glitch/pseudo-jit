@@ -55,28 +55,46 @@ int ParseFixed(const char *s, int scale, int32_t *v) {
     return digits > 0;
 }
 
-/* BASE(hex bytes, 1 MB aligned)/SIZE(decimal MB, a power of two)[B][I][F], up to four, comma separated; anything else that is not a region clears the list. */
+/* BASE(hex bytes, 1 MB aligned)/SIZE(decimal MB, a power of two)[B][I][F], up to four, comma separated; invalid input leaves the previous list intact. */
 static void SetRegions(const char *c) {
-    uint32_t base, mb, l;
+    struct { uint16_t base_mb; uint8_t size_log2, flags; } parsed[MAX_REGIONS] = {{0}};
+    uint32_t base, mb, l, end;
     int k, n, digits, flags;
     char f;
 
-    for (k = 0; k < MAX_REGIONS; k++) {
-        settings.mem_region[k].base_mb = 0;
-        settings.mem_region[k].size_log2 = 0;
-        settings.mem_region[k].flags = 0;
+    while (*c == ' ' || *c == '\t') c++;
+    if ((*c == '0' && (c[1] == 0 || c[1] == ' ' || c[1] == '\t')) ||
+        (strlen(c) == 4 && (c[0] | 0x20) == 'n' && (c[1] | 0x20) == 'o' && (c[2] | 0x20) == 'n' && (c[3] | 0x20) == 'e')) {
+        memset(settings.mem_region, 0, sizeof settings.mem_region);
+        return;
     }
+
     for (n = 0; n < MAX_REGIONS; n++) {
         base = 0;
         mb = 0;
         digits = 0;
         while (*c == ' ') c++;
         if (*c == '$') c++;
-        for (; (*c >= '0' && *c <= '9') || (*c >= 'A' && *c <= 'F') || (*c >= 'a' && *c <= 'f'); c++, digits++)
-            base = base << 4 | (*c <= '9' ? *c - '0' : (*c | 0x20) - 'a' + 10);
-        if (!digits || *c != '/') return;
-        for (c++; *c >= '0' && *c <= '9'; c++) mb = mb * 10 + (*c - '0');
-        if (!mb || (mb & (mb - 1)) || (base & 0xFFFFF) || mb > 512) {
+        for (; (*c >= '0' && *c <= '9') || (*c >= 'A' && *c <= 'F') || (*c >= 'a' && *c <= 'f'); c++, digits++) {
+            uint32_t d = *c <= '9' ? *c - '0' : (*c | 0x20) - 'a' + 10;
+            if (base > (0xFFFFFFFFu - d) / 16u) {
+                printf("Region %d rejected: address is too large\n", n + 1);
+                return;
+            }
+            base = base * 16u + d;
+        }
+        if (!digits || *c != '/') {
+            printf("Region %d rejected: expected BASE/SIZE\n", n + 1);
+            return;
+        }
+        for (c++; *c >= '0' && *c <= '9'; c++) {
+            if (mb > 512u) {
+                printf("Region %d rejected: size is too large\n", n + 1);
+                return;
+            }
+            mb = mb * 10u + (*c - '0');
+        }
+        if (!mb || (mb & (mb - 1)) || (base & 0xFFFFF) || base > 0xFFF00000u || mb > 512 || (base >> 20) + mb > 4096u) {
             printf("Region %d rejected: needs a 1 MB aligned base, a power-of-two MB\n", n + 1);
             return;
         }
@@ -91,11 +109,35 @@ static void SetRegions(const char *c) {
             else
                 break;
         }
-        settings.mem_region[n].base_mb = base >> 20;
-        settings.mem_region[n].size_log2 = l;
-        settings.mem_region[n].flags = flags;
-        if (*c != ',') return;
+        /* Reject any overlap, including identical ranges, before committing the new list. */
+        end = (base >> 20) + mb;
+        for (k = 0; k < n; k++) {
+            uint32_t old_base = parsed[k].base_mb;
+            uint32_t old_end = old_base + (1u << (parsed[k].size_log2 - 20));
+            if ((base >> 20) < old_end && old_base < end) {
+                printf("Region %d rejected: overlaps region %d\n", n + 1, k + 1);
+                return;
+            }
+        }
+        parsed[n].base_mb = base >> 20;
+        parsed[n].size_log2 = l;
+        parsed[n].flags = flags;
+        if (*c == ' ' || *c == '\t') {
+            while (*c == ' ' || *c == '\t') c++;
+        }
+        if (*c != ',' && *c != 0) {
+            printf("Region %d rejected: unexpected character\n", n + 1);
+            return;
+        }
+        if (*c != ',') {
+            memcpy(settings.mem_region, parsed, sizeof parsed);
+            return;
+        }
         c++;
+        if (!*c) {
+            printf("Region %d rejected: missing region after comma\n", n + 2);
+            return;
+        }
     }
 }
 
